@@ -42,8 +42,10 @@
 
 /* Private variables ---------------------------------------------------------*/
 /* USER CODE BEGIN PV */
-volatile uint16_t I = 6;
-volatile uint16_t duty = 0;
+extern volatile uint16_t I;
+extern volatile uint16_t duty;
+extern volatile uint16_t ccr1;
+extern volatile uint16_t ccr2;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -242,13 +244,10 @@ void EXTI9_5_IRQHandler(void)
 void TIM3_IRQHandler(void)
 {
   /* USER CODE BEGIN TIM3_IRQn 0 */
-
 	if(TIM3->SR & TIM_SR_UIF){
 		TIM3->SR = ~TIM_SR_UIF;
-
-		duty = I * 10 / 6;
-		TIM3->CCR1 = duty*10;
-		TIM3->CCR2 = duty/2;
+		TIM3->CCR1 = ccr1;
+		TIM3->CCR2 = ccr2;
 	}
   /* USER CODE END TIM3_IRQn 0 */
   HAL_TIM_IRQHandler(&htim3);

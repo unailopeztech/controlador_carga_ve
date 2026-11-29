@@ -52,29 +52,36 @@ TIM_HandleTypeDef htim3;
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
-//volatile uint16_t adc_buf;
-volatile estado_t estado = EST_A;
-extern volatile float Vpulso;
-volatile float Vtemp;
-volatile uint8_t temperatura;
-extern volatile uint16_t adc_pulso;
-extern volatile uint16_t I;
-static uint8_t autorizado = 0;
+
+//variables del coche
+volatile uint16_t adc_pulso;		// valor digital de la tensión modificada por el coche(potenciometro)
+volatile float Vpulso;				// tensión que da el coche(potenciometro) en V
+volatile estado_t estado = EST_A;	//estado del coche en relación con el cargador
+//variables de la temperatura
+uint8_t temperatura;		//valor de la temperatura
+
+//variables del cargador
+volatile uint16_t I = 6;			//corriente permitida por el cargador
+volatile uint16_t duty = 10;				//duty cycle del PWM- duty=f(I)
+volatile uint16_t ccr1 = 100;
+volatile uint16_t ccr2 = 50;
+static uint8_t autorizado = 0;		//si el coche está autorizado cargar
 volatile uint8_t evt_boton = 0;
 volatile uint8_t evt_emergencia = 0;
 volatile uint8_t emergencia = 0;
+//variables de comunicación PC-cargador
 uint8_t byte_rx;                          /* donde la HAL deja cada byte */
 char linea_rx[LINEA_MAX];                 /* la línea que se va formando */
 uint32_t longitud_rx = 0;                 /* caracteres guardados en linea_rx (solo la callback) */
 volatile uint8_t flag_linea_lista = 0;    /* 1: hay una línea completa (la pone la callback) */
-volatile uint16_t adc_pulso;
-volatile float Vpulso;
+//variables del ADC
 volatile uint8_t adc_listo=0;
 volatile uint16_t adc_raw;
-volatile uint32_t canal = ADC_CHANNEL_0;
-volatile uint8_t toca_leer_a1 = 0;
-extern volatile uint16_t duty;
-static char tx_buf[48];
+
+static uint32_t t_ultimo = 0, t_tx = 0, t_led = 0;
+static uint32_t canal = ADC_CHANNEL_0;
+static uint8_t  toca_leer_a1 = 0;
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -101,12 +108,68 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin){
 		evt_emergencia=1;
 	}
 }
-uint32_t adc_binary1;
-uint32_t volts_mv1;
+void maquina_estados(){
+	  if(evt_boton){evt_boton=0; autorizado = !autorizado;}
+	  if(evt_emergencia){evt_emergencia=0;emergencia = !emergencia;}
+	  switch(estado){
+	  	  case EST_A:
+	  		  autorizado = 0;
+	  		  HAL_GPIO_WritePin(led_verde_GPIO_Port, led_verde_Pin, GPIO_PIN_SET);
+	  		  HAL_GPIO_WritePin(led_azul_GPIO_Port, led_azul_Pin, GPIO_PIN_RESET);
+	  		  HAL_GPIO_WritePin(led_rojo_GPIO_Port, led_rojo_Pin, GPIO_PIN_RESET);
+	  		  if(adc_pulso < 4000){
+	  			  if(!autorizado)estado=EST_B;
+	  			  else if(autorizado && Vpulso>1.24)estado=EST_C;
+	  			  else if(autorizado && Vpulso<1.21 && Vpulso>0.41)estado=EST_D;
+	  			  else if(autorizado && Vpulso<0.41)estado=EST_E;
+	  		  }
+	  		  break;
+	  	  case EST_B:
 
-uint32_t t_ultimo = 0;
-uint32_t t_led = 0;
+	  		  HAL_GPIO_WritePin(led_verde_GPIO_Port, led_verde_Pin, GPIO_PIN_RESET);
+	  		  HAL_GPIO_WritePin(led_rojo_GPIO_Port, led_rojo_Pin, GPIO_PIN_RESET);
 
+	  		  //HAL_Delay(500);
+	  		  if(HAL_GetTick() - t_led >= 500)// ha pasado 0.5 segundo?
+	  			  {
+	  			  		  t_led = HAL_GetTick(); //siguiente instante, sin deriva
+	  			  		  //tarea de cada medio segundo
+	  			  		  HAL_GPIO_TogglePin(led_azul_GPIO_Port, led_azul_Pin);
+
+	  			  }
+	  		if(adc_pulso > 4000)estado=EST_A;
+	  		if(autorizado && Vpulso>1.24)estado=EST_C;
+	  		if(autorizado && Vpulso<1.21 && Vpulso>0.41)estado=EST_D;
+	  		if(emergencia)estado=EST_E;
+	  		  		  break;
+	  	  case EST_C:
+	  		  HAL_GPIO_WritePin(led_verde_GPIO_Port, led_verde_Pin, GPIO_PIN_RESET);
+	  		  HAL_GPIO_WritePin(led_azul_GPIO_Port, led_azul_Pin, GPIO_PIN_SET);
+	  		  HAL_GPIO_WritePin(led_rojo_GPIO_Port, led_rojo_Pin, GPIO_PIN_RESET);
+	  		if(adc_pulso > 4000)estado=EST_A;
+	  		else if(!autorizado)estado=EST_B;
+	  		else if(autorizado && Vpulso<1.21 && Vpulso>0.41)estado=EST_D;
+	  		else if((autorizado && Vpulso<0.41)||emergencia)estado=EST_E;
+	  		  		  break;
+
+	  	  case EST_D:
+	  		  HAL_GPIO_WritePin(led_verde_GPIO_Port, led_verde_Pin, GPIO_PIN_RESET);
+	  		  HAL_GPIO_WritePin(led_azul_GPIO_Port, led_azul_Pin, GPIO_PIN_SET);
+	  		  HAL_GPIO_WritePin(led_rojo_GPIO_Port, led_rojo_Pin, GPIO_PIN_RESET);
+
+	  		if(adc_pulso > 4000)estado=EST_A;
+	  			  		else if(!autorizado)estado=EST_B;
+	  			  		else if(autorizado && Vpulso>1.24)estado=EST_C;
+	  			  		else if((autorizado && Vpulso<0.41)||emergencia)estado=EST_E;
+	  		  		  break;
+	  	  case EST_E:
+	  		  HAL_GPIO_WritePin(led_verde_GPIO_Port, led_verde_Pin, GPIO_PIN_RESET);
+	  		  HAL_GPIO_WritePin(led_azul_GPIO_Port, led_azul_Pin, GPIO_PIN_RESET);
+	  		  HAL_GPIO_WritePin(led_rojo_GPIO_Port, led_rojo_Pin, GPIO_PIN_SET);
+	  		if(adc_pulso > 4000 && !emergencia)estado=EST_A;
+	  		  		  break;
+	  	  }
+  }
 /* USER CODE END 0 */
 
 /**
@@ -149,101 +212,48 @@ int main(void)
   TIM3->CCER |= TIM_CCER_CC1E;
   TIM3->CR1 |= TIM_CR1_CEN;
 
-  void maquina_estados(){
-	  if(evt_boton){evt_boton=0; autorizado = !autorizado;}
-	  if(evt_emergencia){evt_emergencia=0;emergencia = !emergencia;}
-	  switch(estado){
-	  	  case EST_A:
-	  		  autorizado = 0;
-	  		  HAL_GPIO_WritePin(led_verde_GPIO_Port, led_verde_Pin, GPIO_PIN_SET);
-	  		  HAL_GPIO_WritePin(led_azul_GPIO_Port, led_azul_Pin, GPIO_PIN_RESET);
-	  		  HAL_GPIO_WritePin(led_rojo_GPIO_Port, led_rojo_Pin, GPIO_PIN_RESET);
-	  		  if(adc_pulso < 4000){
-	  			  if(!autorizado)estado=EST_B;
-	  			  else if(autorizado && Vpulso>1.24)estado=EST_C;
-	  			  else if(autorizado && Vpulso<1.21 && Vpulso>0.41)estado=EST_D;
-	  			  else if(autorizado && Vpulso<0.41)estado=EST_E;
-	  		  }
-	  		  break;
-	  	  case EST_B:
-
-	  		  HAL_GPIO_WritePin(led_verde_GPIO_Port, led_verde_Pin, GPIO_PIN_RESET);
-	  		  HAL_GPIO_WritePin(led_rojo_GPIO_Port, led_rojo_Pin, GPIO_PIN_RESET);
-
-	  		  //HAL_Delay(500);
-	  		  if(HAL_GetTick() - t_led >= 500)// ha pasado 0.5 segundo?
-	  			  {
-
-	  			  		  t_led = HAL_GetTick(); //siguiente instante, sin deriva
-	  			  		  //tarea de cada medio segundo
-	  			  		  HAL_GPIO_TogglePin(led_azul_GPIO_Port, led_azul_Pin);
-
-	  			  }
-	  		if(adc_pulso > 4000)estado=EST_A;
-	  		if(autorizado && Vpulso>1.24)estado=EST_C;
-	  		if(autorizado && Vpulso<1.21 && Vpulso>0.41)estado=EST_D;
-	  		if(emergencia)estado=EST_E;
-	  		  		  break;
-	  	  case EST_C:
-	  		  HAL_GPIO_WritePin(led_verde_GPIO_Port, led_verde_Pin, GPIO_PIN_RESET);
-	  		  HAL_GPIO_WritePin(led_azul_GPIO_Port, led_azul_Pin, GPIO_PIN_SET);
-	  		  HAL_GPIO_WritePin(led_rojo_GPIO_Port, led_rojo_Pin, GPIO_PIN_RESET);
-	  		if(adc_pulso > 4000)estado=EST_A;
-	  		else if(!autorizado)estado=EST_B;
-	  		else if(autorizado && Vpulso<1.21 && Vpulso>0.41)estado=EST_D;
-	  		else if((autorizado && Vpulso<0.41)||emergencia)estado=EST_E;
-	  		  		  break;
-
-	  	  case EST_D:
-	  		  HAL_GPIO_WritePin(led_verde_GPIO_Port, led_verde_Pin, GPIO_PIN_RESET);
-	  		  HAL_GPIO_WritePin(led_azul_GPIO_Port, led_azul_Pin, GPIO_PIN_SET);
-	  		  HAL_GPIO_WritePin(led_rojo_GPIO_Port, led_rojo_Pin, GPIO_PIN_RESET);
-
-	  		if(adc_pulso > 4000)estado=EST_A;
-	  			  		else if(!autorizado)estado=EST_B;
-	  			  		else if(autorizado && Vpulso>1.24)estado=EST_C;
-	  			  		else if((autorizado && Vpulso<0.41)||emergencia)estado=EST_E;
-	  		  		  break;
-	  	  case EST_E:
-	  		  HAL_GPIO_WritePin(led_verde_GPIO_Port, led_verde_Pin, GPIO_PIN_RESET);
-	  		  HAL_GPIO_WritePin(led_azul_GPIO_Port, led_azul_Pin, GPIO_PIN_RESET);
-	  		  HAL_GPIO_WritePin(led_rojo_GPIO_Port, led_rojo_Pin, GPIO_PIN_SET);
-	  		if(adc_pulso > 4000 && !emergencia)estado=EST_A;
-	  		  		  break;
-	  	  }
-  }
-  HAL_UART_Receive_IT(&huart2, &byte_rx, 2);
-
-   t_ultimo   = HAL_GetTick();
-  //uint32_t t_5s   = HAL_GetTick();
-   uint32_t last = HAL_GetTick();
+  HAL_UART_Receive_IT(&huart2, &byte_rx, 1);
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
+	  //comunicación PC-cargador
 	  if(flag_linea_lista == 1U){
-		  I = (uint8_t)atoi(&linea_rx[0]);          /* "250" -> 250 */
 		  flag_linea_lista=0;
+		  volatile uint16_t rx = atoi(&linea_rx[0]);          /* "250" -> 250 */
+		  if(rx >= 6 && rx <= 80){
+			  I = rx;
+			  if(I <= 51)ccr1 = I * 100 / 6;
+			  else ccr1 = I * 4 + 640;
+		  }
+		  if(rx == 3)duty = 5;//ahora carga negociado por comunicación digital(ISO 15118)
+		  	  	  	  	  	  //y NO se lee del PWM
 
+		  duty = ccr1 / 10;
+		  ccr2 = ccr1 / 2;
 	  }
+
+	  //estados de carga
 	  maquina_estados();
 
+	  //contador 1s
 	  if((HAL_GetTick() - t_ultimo >= 1000)&& !toca_leer_a1)// ha pasado 1 segundo?
 	  {
-
-	  		  t_ultimo = HAL_GetTick(); //siguiente instante, sin deriva
+		  t_ultimo = HAL_GetTick(); //siguiente instante, sin deriva
 	  		  //tarea de cada segundo
-	  		  toca_leer_a1 = 1;
-
+		  toca_leer_a1 = 1;//flag 1s
 	  }
 
+	  //captura de conversión de adc alternando canal
 	  if(adc_listo){
 		  adc_listo = 0;
 
-		  if(canal==ADC_CHANNEL_1)
+		  if(canal==ADC_CHANNEL_1)//temperatura
 		  {
+			  volatile uint32_t adc_binary1;
+			  volatile float Vtemp;				//valor analógico de la temperatura
 			  adc_binary1 = adc_raw;
 			  Vtemp = adc_to_mv(adc_binary1);
 			  temperatura = (Vtemp - 500) / 10;
@@ -252,7 +262,7 @@ int main(void)
 			  cambiar_canal(canal);
 
 		  }
-		  else
+		  else	//tension del coche
 		  {
 			  adc_pulso = adc_raw;
 			  Vpulso = adc_to_mv(adc_pulso) / 1000.0;
@@ -265,16 +275,16 @@ int main(void)
 			  		  }
 		  }
 
-
 		  HAL_ADC_Start_IT(&hadc1);
 	  }
 
-
-	  if(HAL_GetTick() - last >= 50)
+	  //comunicación cargador-PC
+	  if(HAL_GetTick() - t_tx >= 50)
 	  {
-		  last = HAL_GetTick();
+		  t_tx = HAL_GetTick();
 		  if (huart2.gState == HAL_UART_STATE_READY)
 		  {
+			  static char tx_buf[48];
 			  uint32_t vpot_mv = (uint32_t)(Vpulso * 1000.0f); // 1.65 V → 1650 mV, sin %f
 
 			  int n = snprintf(tx_buf, sizeof(tx_buf), "duty=%u porciento vpot=%lu mV I=%u A\r\n",
@@ -283,13 +293,6 @@ int main(void)
 			  HAL_UART_Transmit_IT(&huart2, (uint8_t *)tx_buf, n);
 		  }
 	  }
-
-	//  if(temperatura > 50){
-	//	  if(HAL_GetTick() - t_5s >= 5000){// ha pasado 5 segundos?
-	//	  		  t_5s = HAL_GetTick(); //siguiente instante, sin deriva
-	//	  }
-	  //}
-
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */

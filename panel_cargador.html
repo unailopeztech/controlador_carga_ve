@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cargador VE · Panel de demostración</title>
+<style>
+  :root{
+    --bg:#f5f6f8; --card:#fff; --ink:#1b1f24; --muted:#6b7280; --line:#e3e6ea;
+    --green:#1f9d55; --blue:#2563eb; --red:#dc2626; --amber:#d97706; --grey:#9ca3af;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font:15px/1.45 system-ui,-apple-system,"Segoe UI",Ubuntu,sans-serif;background:var(--bg);color:var(--ink)}
+  header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 22px;background:var(--card);border-bottom:1px solid var(--line)}
+  header h1{font-size:18px;margin:0 auto 0 0;font-weight:650}
+  button{font:inherit;border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 14px;cursor:pointer}
+  button.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+  button:disabled{opacity:.45;cursor:default}
+  .pill{font-size:13px;padding:4px 10px;border-radius:999px;background:#eef0f3;color:var(--muted)}
+  .pill.ok{background:#e7f6ee;color:var(--green)} .pill.demo{background:#fff4e5;color:var(--amber)}
+  main{display:grid;grid-template-columns:repeat(12,1fr);gap:16px;padding:18px 22px;max-width:1300px;margin:auto}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+  .card h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:0 0 12px;font-weight:600}
+  .span12{grid-column:span 12}.span8{grid-column:span 8}.span4{grid-column:span 4}.span6{grid-column:span 6}
+  @media(max-width:900px){.span8,.span4,.span6{grid-column:span 12}}
+
+  /* Diagrama de estados */
+  .states{display:grid;grid-template-columns:repeat(4,1fr);gap:10px 26px;position:relative}
+  .st{border:2px solid var(--line);border-radius:10px;padding:10px 12px;text-align:center;transition:background .15s,border-color .15s;position:relative;background:#fff}
+  .st b{display:block;font-size:22px}
+  .st span{font-size:12.5px;color:var(--muted)}
+  .st:not(:last-child)::after{content:"";}
+  .st.on{color:#fff}
+  .st.on span{color:rgba(255,255,255,.85)}
+  .st.A.on{background:var(--green);border-color:var(--green)}
+  .st.B1.on,.st.B2.on{background:var(--blue);border-color:var(--blue)}
+  .st.B1.on{animation:blink 1s steps(1) infinite}
+  .st.C2.on,.st.D2.on{background:var(--blue);border-color:var(--blue)}
+  .st.E.on{background:var(--red);border-color:var(--red)}
+  @keyframes blink{50%{background:#93b4f5;border-color:#93b4f5}}
+  .arrow{position:absolute;top:50%;right:-22px;width:18px;text-align:center;color:var(--grey);transform:translateY(-50%)}
+  .row2{grid-column:span 4;display:flex;gap:10px}
+  .row2 .st{flex:1}
+  .explain{margin-top:12px;font-size:14px;min-height:42px;color:var(--ink)}
+
+  /* Métricas */
+  .metrics{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .m{border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+  .m .k{font-size:12.5px;color:var(--muted)}
+  .m .v{font-size:26px;font-weight:650;font-variant-numeric:tabular-nums}
+  .m .v small{font-size:14px;color:var(--muted);font-weight:500}
+  .m.warn{border-color:var(--amber);background:#fff8ec}
+  .relay{display:flex;align-items:center;gap:10px}
+  .dot{width:16px;height:16px;border-radius:50%;background:var(--grey);box-shadow:inset 0 0 0 2px rgba(0,0,0,.08)}
+  .dot.on{background:var(--green)}
+
+  canvas{width:100%;height:230px;display:block}
+  .legend{font-size:13px;color:var(--muted);margin-top:6px}
+
+  .ctl{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .ctl input{font:inherit;width:90px;padding:7px 10px;border:1px solid var(--line);border-radius:8px}
+  .hint{font-size:13px;color:var(--muted);margin-top:8px}
+  pre{margin:0;height:150px;overflow:auto;background:#0f1419;color:#c9d1d9;border-radius:8px;padding:10px 12px;font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace}
+  .tx{color:#79c0ff}
+  .banner{display:none;grid-column:span 12;background:#fff4e5;border:1px solid #f5c26b;color:#7a4b00;padding:10px 14px;border-radius:10px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Controlador de carga VE · IEC 61851 (Control Pilot)</h1>
+  <span id="status" class="pill">Desconectado</span>
+  <button id="btnConnect" class="primary">Conectar placa</button>
+  <button id="btnDisconnect" disabled>Desconectar</button>
+  <button id="btnDemo">Modo demo</button>
+</header>
+
+<main>
+  <div id="noSerial" class="banner">
+    Este navegador no soporta Web Serial. Abre la página con <b>Google Chrome</b> o <b>Chromium</b> (Firefox no lo soporta). El modo demo sí funciona.
+  </div>
+
+  <section class="card span8">
+    <h2>Estado de carga</h2>
+    <div class="states">
+      <div class="st A"  data-s="A"><b>A</b><span>Sin vehículo · 12 V</span><i class="arrow">→</i></div>
+      <div class="st B1" data-s="B1"><b>B1</b><span>Conectado · sin PWM</span><i class="arrow">→</i></div>
+      <div class="st B2" data-s="B2"><b>B2</b><span>Conectado · PWM</span><i class="arrow">→</i></div>
+      <div class="st C2" data-s="C2"><b>C2</b><span>Cargando · 6 V</span></div>
+      <div class="row2">
+        <div class="st D2" data-s="D2"><b>D2</b><span>Cargando con ventilación · 3 V</span></div>
+        <div class="st E"  data-s="E"><b>E</b><span>Emergencia / error</span></div>
+      </div>
+    </div>
+    <div id="explain" class="explain">Conecta la placa o activa el modo demo.</div>
+  </section>
+
+  <section class="card span4">
+    <h2>Medidas</h2>
+    <div class="metrics">
+      <div class="m"><div class="k">Corriente ofrecida</div><div class="v"><span id="vI">–</span> <small>A</small></div></div>
+      <div class="m"><div class="k">Duty del PWM</div><div class="v"><span id="vDuty">–</span> <small>%</small></div></div>
+      <div class="m" id="mT"><div class="k">Temperatura</div><div class="v"><span id="vT">–</span> <small>°C</small></div></div>
+      <div class="m"><div class="k">Contactor</div><div class="v relay"><span id="dotRel" class="dot"></span><span id="vRel" style="font-size:18px">–</span></div></div>
+      <div class="m" style="grid-column:span 2"><div class="k">Tensión CP medida (equivalente en el vehículo)</div>
+        <div class="v"><span id="vV">–</span> <small>V</small> <small id="vVeq"></small></div></div>
+    </div>
+  </section>
+
+  <section class="card span8">
+    <h2>Señal Control Pilot (escalada a 0–3,3 V)</h2>
+    <canvas id="cv" width="1600" height="460"></canvas>
+    <div class="legend">Línea continua: señal medida. Líneas discontinuas: umbrales entre estados (2,89 / 2,06 / 1,24 / 0,41 V ≙ 10,5 / 7,5 / 4,5 / 1,5 V en 12 V).</div>
+  </section>
+
+  <section class="card span4">
+    <h2>Corriente máxima (UART)</h2>
+    <div class="ctl">
+      <input id="inI" type="number" min="6" max="80" value="16"> <span>A</span>
+      <button id="btnSend" class="primary">Enviar</button>
+    </div>
+    <div class="ctl" style="margin-top:10px">
+      <button class="q" data-i="6">6 A</button><button class="q" data-i="16">16 A</button>
+      <button class="q" data-i="32">32 A</button><button class="q" data-i="63">63 A</button>
+    </div>
+    <div class="hint">Rango válido 6–80 A. Duty = I/0,6 hasta 51 A; I/2,5 + 64 por encima.<br>
+      Esperado: <span id="expDuty">–</span></div>
+  </section>
+
+  <section class="card span12">
+    <h2>Tráfico UART</h2>
+    <pre id="log"></pre>
+  </section>
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const TH = [2.89, 2.06, 1.24, 0.41];            // umbrales A|B|C|D|E en V (escala 3,3 V)
+  const K = 12 / 3.3;                             // 3,3 V del prototipo ≙ 12 V reales
+
+  let port = null, reader = null, writer = null, demoTimer = null, demo = null;
+  const st = { I: null, duty: null, V: null, est: null, num: null, T: null, rel: null };
+
+  if (!('serial' in navigator)) { $('noSerial').style.display = 'block'; $('btnConnect').disabled = true; }
+
+  /* ---------- Parser de líneas: tolera campos que falten ---------- */
+  function parse(line) {
+    const g = re => { const m = line.match(re); return m ? m : null; };
+    let m;
+    if ((m = g(/(?:^|\s)I=(\d+)/)))        st.I = +m[1];
+    if ((m = g(/duty=(\d+)/)))             st.duty = +m[1];
+    if ((m = g(/(?:^|\s)(?:V|vpot)=(\d+)/))) st.V = +m[1] / 1000;
+    if ((m = g(/est=([A-F])([12])?/)))   { st.est = m[1]; st.num = m[2] ? +m[2] : null; }
+    if ((m = g(/(?:^|\s)T=(-?\d+)/)))      st.T = +m[1];
+    if ((m = g(/rel=(\d)/)))               st.rel = +m[1]; else st.rel = null;
+    render();
+  }
+
+  function stateKey() {
+    if (!st.est) return null;
+    if (st.est === 'A') return 'A';
+    if (st.est === 'E' || st.est === 'F') return 'E';
+    const n = st.num ?? (st.duty != null && st.duty >= 100 ? 1 : 2);
+    if (st.est === 'B') return 'B' + n;
+    return st.est + '2';                          // C y D solo existen con PWM en el firmware
+  }
+
+  const TXT = {
+    A:  'No hay vehículo. El cargador mantiene +12 V continuos en el CP (sin PWM).',
+    B1: 'Vehículo conectado (9 V). El cargador aún no ofrece energía: CP continuo, sin PWM. Pulsa INICIAR para autorizar.',
+    B2: 'Autorizado: el cargador genera PWM a 1 kHz. El duty indica al vehículo la corriente máxima que puede pedir.',
+    C2: 'El vehículo pide carga (6 V). Contactor cerrado: circula energía, limitada a la corriente del PWM.',
+    D2: 'El vehículo pide carga con ventilación (3 V).',
+    E:  'Emergencia o error: PWM detenido y contactor abierto. Rearme: soltar la seta y desconectar el vehículo.'
+  };
+
+  /* ---------- Render ---------- */
+  function render() {
+    const k = stateKey();
+    document.querySelectorAll('.st').forEach(e => e.classList.toggle('on', e.dataset.s === k));
+    $('explain').textContent = k ? TXT[k] : 'Esperando datos…';
+    $('vI').textContent = st.I ?? '–';
+    $('vDuty').textContent = st.duty ?? '–';
+    $('vT').textContent = st.T ?? '–';
+    $('mT').classList.toggle('warn', st.T != null && st.T >= 50);
+    if (st.V != null) {
+      $('vV').textContent = st.V.toFixed(2).replace('.', ',');
+      $('vVeq').textContent = '≙ ' + (st.V * K).toFixed(1).replace('.', ',') + ' V';
+    }
+    const rel = st.rel != null ? st.rel === 1 : (k === 'C2' || k === 'D2');
+    $('dotRel').classList.toggle('on', !!k && rel);
+    $('vRel').textContent = k ? (rel ? 'Cerrado' : 'Abierto') : '–';
+    draw(k);
+  }
+
+  function draw(k) {
+    const cv = $('cv'), c = cv.getContext('2d'), W = cv.width, H = cv.height;
+    const padL = 90, padR = 30, padT = 24, padB = 50, pw = W - padL - padR, ph = H - padT - padB;
+    const y = v => padT + ph * (1 - v / 3.3);
+    c.clearRect(0, 0, W, H);
+    c.font = '24px system-ui'; c.fillStyle = '#6b7280'; c.strokeStyle = '#e3e6ea'; c.lineWidth = 2;
+    // ejes
+    [0, 1, 2, 3, 3.3].forEach(v => { c.beginPath(); c.moveTo(padL, y(v)); c.lineTo(W - padR, y(v)); c.stroke();
+      c.fillText(v.toString().replace('.', ',') + ' V', 10, y(v) + 8); });
+    // umbrales
+    c.setLineDash([10, 8]); c.strokeStyle = '#d97706';
+    ['A|B', 'B|C', 'C|D', 'D|E'].forEach((t, i) => { c.beginPath(); c.moveTo(padL, y(TH[i])); c.lineTo(W - padR, y(TH[i])); c.stroke();
+      c.fillStyle = '#d97706'; c.fillText(t, W - padR - 60, y(TH[i]) - 6); });
+    c.setLineDash([]);
+    // eje temporal: 3 periodos de 1 ms
+    c.fillStyle = '#6b7280';
+    for (let i = 0; i <= 3; i++) c.fillText(i + ' ms', padL + pw * i / 3 - 18, H - 14);
+    if (st.V == null || !k) return;
+    const hi = Math.min(st.V, 3.3), duty = (st.duty ?? 100) / 100;
+    const pwm = !(k === 'A' || k === 'B1' || k === 'E') && duty < 1;
+    c.strokeStyle = k === 'E' ? '#dc2626' : '#2563eb'; c.lineWidth = 5; c.beginPath();
+    if (!pwm) { c.moveTo(padL, y(hi)); c.lineTo(W - padR, y(hi)); }
+    else {
+      c.moveTo(padL, y(0));
+      for (let p = 0; p < 3; p++) {
+        const x0 = padL + pw * p / 3, x1 = x0 + pw / 3 * duty, x2 = padL + pw * (p + 1) / 3;
+        c.lineTo(x0, y(0)); c.lineTo(x0, y(hi)); c.lineTo(x1, y(hi)); c.lineTo(x1, y(0)); c.lineTo(x2, y(0));
+      }
+    }
+    c.stroke();
+    if (pwm) { c.fillStyle = '#2563eb'; c.fillText('ton ≈ ' + Math.round(duty * 1000) + ' µs', padL + 10, y(hi) - 12); }
+  }
+
+  /* ---------- Log ---------- */
+  function log(text, tx) {
+    const pre = $('log'), s = document.createElement('span');
+    if (tx) s.className = 'tx';
+    s.textContent = (tx ? '→ ' : '') + text + '\n';
+    pre.appendChild(s);
+    while (pre.childNodes.length > 200) pre.removeChild(pre.firstChild);
+    pre.scrollTop = pre.scrollHeight;
+  }
+
+  /* ---------- Corriente ---------- */
+  function expected(i) { return i <= 51 ? i / 0.6 : i / 2.5 + 64; }
+  function updExp() { const i = +$('inI').value;
+    $('expDuty').textContent = (i >= 6 && i <= 80) ? expected(i).toFixed(1).replace('.', ',') + ' % → ton = ' + Math.round(expected(i) * 10) + ' µs' : 'fuera de rango (se ignora)'; }
+  $('inI').addEventListener('input', updExp); updExp();
+
+  async function sendI(i) {
+    log(String(i), true);
+    if (demo) { demo.setI(i); return; }
+    if (!writer) return;
+    await writer.write(new TextEncoder().encode(i + '\r\n'));
+  }
+  $('btnSend').onclick = () => sendI(+$('inI').value);
+  $('inI').addEventListener('keydown', e => { if (e.key === 'Enter') sendI(+$('inI').value); });
+  document.querySelectorAll('.q').forEach(b => b.onclick = () => { $('inI').value = b.dataset.i; updExp(); sendI(+b.dataset.i); });
+
+  /* ---------- Web Serial ---------- */
+  function setStatus(t, cls) { const s = $('status'); s.textContent = t; s.className = 'pill ' + (cls || ''); }
+
+  $('btnConnect').onclick = async () => {
+    try {
+      stopDemo();
+      port = await navigator.serial.requestPort();
+      await port.open({ baudRate: 115200 });
+      writer = port.writable.getWriter();
+      setStatus('Conectado · 115200 8N1', 'ok');
+      $('btnConnect').disabled = true; $('btnDisconnect').disabled = false;
+      readLoop();
+    } catch (e) { setStatus('Error: ' + e.message); }
+  };
+
+  async function readLoop() {
+    const dec = new TextDecoder(); let buf = '';
+    reader = port.readable.getReader();
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let n;
+        while ((n = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, n).replace(/\r$/, ''); buf = buf.slice(n + 1);
+          if (line.trim()) { log(line); parse(line); }
+        }
+      }
+    } catch (e) { setStatus('Conexión perdida'); }
+    finally { reader.releaseLock(); }
+  }
+
+  $('btnDisconnect').onclick = async () => {
+    try { if (reader) await reader.cancel(); if (writer) { writer.releaseLock(); writer = null; } if (port) await port.close(); } catch (e) {}
+    port = null; setStatus('Desconectado');
+    $('btnConnect').disabled = !('serial' in navigator); $('btnDisconnect').disabled = true;
+  };
+
+  /* ---------- Modo demo (sin placa) ---------- */
+  function stopDemo() { if (demoTimer) clearInterval(demoTimer); demoTimer = null; demo = null; $('btnDemo').textContent = 'Modo demo'; }
+  $('btnDemo').onclick = () => {
+    if (demo) { stopDemo(); setStatus('Desconectado'); return; }
+    let I = 16, k = 0, t = 0;
+    const seq = [ ['A', 3300, 0], ['B', 2470, 1], ['B', 2470, 2], ['C', 1650, 2], ['C', 1650, 2], ['B', 2470, 1], ['E', 2470, 1] ];
+    demo = { setI(i) { if (i >= 6 && i <= 80) I = i; } };
+    $('btnDemo').textContent = 'Parar demo'; setStatus('Modo demo (datos simulados)', 'demo');
+    demoTimer = setInterval(() => {
+      const [e, mv, n] = seq[k];
+      const d = n === 2 && e !== 'E' ? Math.floor(expected(I)) : 100;
+      const line = `I=${I} A duty=${d}% V=${mv + Math.round(Math.random() * 20 - 10)} mV est=${e}${e === 'A' || e === 'E' ? '' : n} T=${22 + (k === 4 ? 31 : 0)} C`;
+      log(line); parse(line);
+      if (++t % 6 === 0) k = (k + 1) % seq.length;
+    }, 500);
+  };
+
+  render();
+})();
+</script>
+</body>
+</html>

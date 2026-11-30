@@ -46,6 +46,7 @@ extern volatile uint16_t I;
 extern volatile uint16_t duty;
 extern volatile uint16_t ccr1;
 extern volatile uint16_t ccr2;
+extern volatile uint16_t ccr1_hw;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -246,7 +247,7 @@ void TIM3_IRQHandler(void)
   /* USER CODE BEGIN TIM3_IRQn 0 */
 	if(TIM3->SR & TIM_SR_UIF){
 		TIM3->SR = ~TIM_SR_UIF;
-		TIM3->CCR1 = ccr1;
+		TIM3->CCR1 = ccr1_hw; //antes: ccr1
 		TIM3->CCR2 = ccr2;
 	}
   /* USER CODE END TIM3_IRQn 0 */

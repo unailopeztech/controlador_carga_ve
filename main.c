@@ -36,12 +36,11 @@ typedef enum { EST_A, EST_B, EST_C, EST_D, EST_E } estado_t;
 /* USER CODE BEGIN PD */
 #define LINEA_MAX          32U     /* tamaño de linea_rx, contando el '\0' */
 
-#define EN_B(v) ((v) > 2.06f && (v) <= 2.89f)
-#define EN_C(v) ((v) > 1.24f && (v) <= 2.06f)
-#define EN_D(v) ((v) > 0.41f && (v) <= 1.24f)
-
 #define CONTACTOR_ON()  HAL_GPIO_WritePin(contactor_GPIO_Port, contactor_Pin, GPIO_PIN_SET)
 #define CONTACTOR_OFF() HAL_GPIO_WritePin(contactor_GPIO_Port, contactor_Pin, GPIO_PIN_RESET)
+
+#define N_CONFIRM 5                       /* 5 muestras = 5 ms a 1 kHz */
+
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -62,6 +61,7 @@ UART_HandleTypeDef huart2;
 volatile uint16_t adc_pulso;		// valor digital de la tensión modificada por el coche(potenciometro)
 volatile float Vpulso;				// tensión que da el coche(potenciometro) en V
 volatile estado_t estado = EST_A;	//estado del coche en relación con el cargador
+static char medido = 'A';                 /* estado del coche ya confirmado */
 //variables de la temperatura
 int16_t temperatura;		//valor de la temperatura
 
@@ -73,7 +73,6 @@ volatile uint16_t ccr1_hw = 1000;   /* lo que se escribe en el registro: ccr1 o 
 volatile uint16_t ccr2 = 50;
 uint8_t autorizado = 0;		//si el coche está autorizado cargar
 volatile uint8_t evt_boton = 0;
-volatile uint8_t evt_emergencia = 0;
 volatile uint8_t emergencia = 0;
 //variables de comunicación PC-cargador
 uint8_t byte_rx;                          /* donde la HAL deja cada byte */
@@ -102,6 +101,22 @@ static void MX_ADC1_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+static char clasificar(float v) {
+    if (v > 2.89f) return 'A';
+    if (v > 2.06f) return 'B';
+    if (v > 1.24f) return 'C';
+    if (v > 0.41f) return 'D';
+    return 'E';
+}
+/* llamar con cada muestra nueva del CP (donde ahora calculas Vpulso) */
+static void filtrar_cp(float v) {
+    static char candidato = 'A';
+    static uint8_t cuenta = 0;
+    char c = clasificar(v);
+    if (c == medido)          { cuenta = 0; return; }       /* sin cambio */
+    if (c != candidato)       { candidato = c; cuenta = 1; } /* nuevo candidato */
+    else if (++cuenta >= N_CONFIRM) { medido = c; cuenta = 0; }
+}
 void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin){
 	static uint32_t t_ult,t_ult_emergencia = 0;
 	if(GPIO_Pin == iniciar_detener_Pin && HAL_GetTick() - t_ult > 200){//antirrebote
@@ -123,12 +138,8 @@ void maquina_estados(){
 	  		  HAL_GPIO_WritePin(led_verde_GPIO_Port, led_verde_Pin, GPIO_PIN_SET);
 	  		  HAL_GPIO_WritePin(led_azul_GPIO_Port, led_azul_Pin, GPIO_PIN_RESET);
 	  		  HAL_GPIO_WritePin(led_rojo_GPIO_Port, led_rojo_Pin, GPIO_PIN_RESET);
-	  		  if(Vpulso < 2.89f){
-	  			  if(!autorizado && EN_B(Vpulso))estado=EST_B;
-	  			  else if(autorizado && EN_C(Vpulso))estado=EST_C;
-	  			  else if(autorizado && EN_D(Vpulso))estado=EST_D;
-	  			  else if((autorizado && Vpulso<0.41)|| emergencia)estado=EST_E;
-	  		  }
+	  		  if(emergencia)estado = EST_E;
+	  		  else if(medido == 'B')estado=EST_B;
 	  		  break;
 	  	  case EST_B:
 
@@ -143,20 +154,21 @@ void maquina_estados(){
 	  			  		  HAL_GPIO_TogglePin(led_azul_GPIO_Port, led_azul_Pin);
 
 	  			  }
-	  		if(Vpulso > 2.89f)estado=EST_A;
-	  		if(autorizado && EN_C(Vpulso))estado=EST_C;
-	  		if(autorizado && EN_D(Vpulso))estado=EST_D;
 	  		if(emergencia)estado=EST_E;
+	  		else if(medido == 'A')estado=EST_A;
+	  		else if(autorizado && (medido == 'C'))estado=EST_C;
+	  		else if(autorizado && (medido == 'D'))estado=EST_D;
+	  		else if (medido == 'E')               estado = EST_E;
 	  		  		  break;
 	  	  case EST_C:
 	  		  HAL_GPIO_WritePin(led_verde_GPIO_Port, led_verde_Pin, GPIO_PIN_RESET);
 	  		  HAL_GPIO_WritePin(led_azul_GPIO_Port, led_azul_Pin, GPIO_PIN_SET);
 	  		  HAL_GPIO_WritePin(led_rojo_GPIO_Port, led_rojo_Pin, GPIO_PIN_RESET);
 	  		if      (emergencia)                   estado = EST_E;
-	  		    else if (Vpulso > 2.89f)               estado = EST_A;
-	  		    else if (!autorizado || EN_B(Vpulso))  estado = EST_B;
-	  		    else if (EN_D(Vpulso))                 estado = EST_D;
-	  		    else if (Vpulso < 0.41f)               estado = EST_E;
+	  		    else if ((medido == 'A'))               estado = EST_A;
+	  		    else if (!autorizado || (medido == 'B'))  estado = EST_B;
+	  		    else if (medido == 'D')                 estado = EST_D;
+	  		    else if (medido == 'E')               estado = EST_E;
 	  		  		  break;
 
 	  	  case EST_D:
@@ -165,17 +177,17 @@ void maquina_estados(){
 	  		  HAL_GPIO_WritePin(led_rojo_GPIO_Port, led_rojo_Pin, GPIO_PIN_RESET);
 
 	  		if      (emergencia)                   estado = EST_E;
-	  		    else if (Vpulso > 2.89f)               estado = EST_A;
-	  		    else if (!autorizado || EN_B(Vpulso))  estado = EST_B;
-	  		    else if (EN_C(Vpulso))                 estado = EST_C;
-	  		    else if (Vpulso < 0.41f)               estado = EST_E;
+	  			  		    else if ((medido == 'A'))               estado = EST_A;
+	  			  		    else if (!autorizado || (medido == 'B'))  estado = EST_B;
+	  			  		    else if (medido == 'C')                 estado = EST_C;
+	  			  		    else if (medido == 'E')               estado = EST_E;
 	  		  		  break;
 	  	  case EST_E:
 	  		  HAL_GPIO_WritePin(led_verde_GPIO_Port, led_verde_Pin, GPIO_PIN_RESET);
 	  		  HAL_GPIO_WritePin(led_azul_GPIO_Port, led_azul_Pin, GPIO_PIN_RESET);
 	  		  HAL_GPIO_WritePin(led_rojo_GPIO_Port, led_rojo_Pin, GPIO_PIN_SET);
 	  		if (HAL_GPIO_ReadPin(emergencia_GPIO_Port, emergencia_Pin) == GPIO_PIN_SET  /* seta liberada */
-	  		        && Vpulso > 2.89f) {                                                    /* y desenchufado */
+	  		        && (medido == 'A')) {                                                    /* y desenchufado */
 	  		        emergencia = 0;
 	  		        estado = EST_A;
 	  		    }
@@ -286,7 +298,7 @@ int main(void)
 		  {
 			  adc_pulso = adc_raw;
 			  Vpulso = adc_to_mv(adc_pulso) / 1000.0;
-
+			  filtrar_cp(Vpulso);
 			  //si pasó 1 segundo, cambiamos a pa1 la siguiente conversion
 			  		  if(toca_leer_a1){
 			  			  toca_leer_a1 = 0,
